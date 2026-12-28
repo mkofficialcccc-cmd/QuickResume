@@ -3,6 +3,7 @@ on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -13,8 +14,20 @@ jobs:
         with:
           flutter-version: '3.22.3'
           channel: stable
+      - name: Cache pub and gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: flutter-${{ runner.os }}-${{ hashFiles('**/pubspec.lock', '**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            flutter-${{ runner.os }}-
       - run: flutter pub get
-      - run: flutter build apk --release
+      - env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
+        run: flutter build apk --release --verbose
       - uses: actions/upload-artifact@v4
         with:
           name: QuickResume-APK
