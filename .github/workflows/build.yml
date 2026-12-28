@@ -9,10 +9,17 @@ jobs:
         with: {java-version: '17', distribution: 'temurin'}
       - uses: subosito/flutter-action@v2
         with: {channel: stable}
-      - name: FIX compileSdk 34
+      - name: FIX Gradle + SDK
         run: |
           python3 << 'PY'
           import re, os
+          # 1. Fix Gradle wrapper 6.7 -> 7.6.4
+          p='android/gradle/wrapper/gradle-wrapper.properties'
+          if os.path.isfile(p):
+            t=open(p).read()
+            t=re.sub(r"gradle-[0-9.]+-all.zip","gradle-7.6.4-all.zip",t)
+            open(p,'w').write(t)
+          # 2. Fix SDK + AGP
           for p in ['android/app/build.gradle.kts','android/app/build.gradle']:
             if os.path.isfile(p):
               t=open(p).read()
@@ -24,6 +31,12 @@ jobs:
               t=re.sub(r"minifyEnabled\s*[:=]\s*[^\n]+","minifyEnabled = false",t)
               t=re.sub(r"isShrinkResources\s*=\s*[^\n]+","isShrinkResources = false",t)
               open(p,'w').write(t)
+          # 3. Fix AGP version
+          p='android/build.gradle'
+          if os.path.isfile(p):
+            t=open(p).read()
+            t=re.sub(r"com\.android\.tools\.build:gradle:[0-9.]+","com.android.tools.build:gradle:7.4.2",t)
+            open(p,'w').write(t)
           PY
       - run: flutter pub get
       - run: flutter build apk --release
