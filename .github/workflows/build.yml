@@ -6,51 +6,101 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: {java-version: '17', distribution: 'temurin'}
+        with:
+          java-version: '17'
+          distribution: 'temurin'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.3'
           channel: stable
-      - name: FIX Gradle + SDK + package name
+
+      - name: Inspect and fix pubspec.yaml
         run: |
-          python3 << 'PY'
+          python3 - << 'PY'
           import re, os, glob
-          # 1. لقى السمية الأصلية من imports ديال lib
-          pkgs=set()
-          for f in glob.glob('lib/**/*.dart', recursive=True):
-            t=open(f, errors='ignore').read()
-            pkgs.update(re.findall(r"package:([^/]+)/", t))
-          print("found packages:", pkgs)
-          # 2. رجع pubspec.yaml للسمية الأصلية اللي كيستعملها الكود
-          if pkgs and os.path.isfile('pubspec.yaml'):
-            orig=list(pkgs)[0]
-            t=open('pubspec.yaml').read()
-            t=re.sub(r"^name:\s*.+", f"name: {orig}", t, count=1, flags=re.M)
-            open('pubspec.yaml','w').write(t)
-            print("pubspec name fixed to:", orig)
-          # 3. Gradle fix
-          p='android/gradle/wrapper/gradle-wrapper.properties'
-          if os.path.isfile(p):
-            t=open(p).read()
-            t=re.sub(r"gradle-[0-9.]+-all.zip","gradle-7.6.4-all.zip",t)
-            open(p,'w').write(t)
-          for p in ['android/app/build.gradle.kts','android/app/build.gradle']:
-            if os.path.isfile(p):
-              t=open(p).read()
-              t=re.sub(r"compileSdk\s*=\s*[^\n]+","compileSdk = 34",t)
-              t=re.sub(r"compileSdkVersion\s*[:=]\s*[^\n]+","compileSdkVersion = 34",t)
-              t=re.sub(r"targetSdk\s*=\s*[^\n]+","targetSdk = 34",t)
-              t=re.sub(r"targetSdkVersion\s*[:=]\s*[^\n]+","targetSdkVersion = 34",t)
-              t=re.sub(r"isMinifyEnabled\s*=\s*[^\n]+","isMinifyEnabled = false",t)
-              t=re.sub(r"minifyEnabled\s*[:=]\s*[^\n]+","minifyEnabled = false",t)
-              t=re.sub(r"isShrinkResources\s*=\s*[^\n]+","isShrinkResources = false",t)
-              open(p,'w').write(t)
-          p='android/build.gradle'
-          if os.path.isfile(p):
-            t=open(p).read()
-            t=re.sub(r"com\.android\.tools\.build:gradle:[0-9.]+","com.android.tools.build:gradle:7.4.2",t)
-            open(p,'w').write(t)
+
+          with open('pubspec.yaml', 'r', encoding='utf-8', errors='ignore') as f:
+              lines = f.readlines()
+
+          print("--- pubspec around line 29 ---")
+          start = max(0, 20)
+          end = min(len(lines), 40)
+          for i in range(start, end):
+              print(f"{i+1}: {lines[i]!r}")
+
+          # 1. اكتشاف اسم الحزمة الحقيقي من lib/
+          app_pkg = None
+          excluded = {
+              'flutter', 'firebase_core', 'firebase_analytics',
+              'google_mobile_ads', 'flutter_localizations'
+          }
+          for path in glob.glob('lib/**/*.dart', recursive=True):
+              content = open(path, encoding='utf-8', errors='ignore').read()
+              for pkg, rest in re.findall(r"package:([^/]+)/([^\s'\";]+)", content):
+                  rel = os.path.join('lib', rest)
+                  if pkg not in excluded and (os.path.isfile(rel) or os.path.isdir(os.path.join('lib', rest.split('/')[0]))):
+                      app_pkg = pkg
+                      break
+              if app_pkg:
+                  break
+
+          cleaned = []
+          skip_next_if_orphan = False
+          for idx, line in enumerate(lines):
+              stripped = line.lstrip(' ')
+              # إزالة سطور path: التي لا تتبع تعريف حزمة محلية بشكل صحيح
+              if re.match(r'^path\s*:', stripped):
+                  prev_non_empty = ''
+                  for prev in reversed(cleaned):
+                      if prev.strip():
+                          prev_non_empty = prev
+                          break
+                  prev_indent = len(prev_non_empty) - len(prev_non_empty.lstrip(' '))
+                  cur_indent = len(line) - len(stripped)
+                  # إذا لم يكن السابق اسم حزمة بإزاحة أقل مباشرة، احذف هذا السطر
+                  if not prev_non_empty.rstrip().endswith(':') or cur_indent <= prev_indent or prev_non_empty.strip().startswith('-'):
+                      print(f"Removing invalid path line at {idx+1}: {line.rstrip()}")
+                      continue
+              cleaned.append(line)
+
+          text = ''.join(cleaned)
+          if app_pkg:
+              text = re.sub(r'^name\s*:\s*.+', f'name: {app_pkg}', text, count=1, flags=re.M)
+              print("APP PKG FOUND:", app_pkg)
+
+          with open('pubspec.yaml', 'w', encoding='utf-8') as f:
+              f.write(text)
           PY
+
+      - name: Fix Gradle & SDK (if needed)
+        run: |
+          python3 - << 'PY'
+          import os, re
+          p = 'android/gradle/wrapper/gradle-wrapper.properties'
+          if os.path.isfile(p):
+              t = open(p, encoding='utf-8', errors='ignore').read()
+              t = re.sub(r"gradle-[0-9.]+-all\.zip", "gradle-7.6.4-all.zip", t)
+              open(p, 'w', encoding='utf-8').write(t)
+
+          for p in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
+              if os.path.isfile(p):
+                  t = open(p, encoding='utf-8', errors='ignore').read()
+                  t = re.sub(r"compileSdk\s*=\s*[^\n]+", "compileSdk = 34", t)
+                  t = re.sub(r"compileSdkVersion\s*[:=]\s*[^\n]+", "compileSdkVersion = 34", t)
+                  t = re.sub(r"targetSdk\s*=\s*[^\n]+", "targetSdk = 34", t)
+                  t = re.sub(r"targetSdkVersion\s*[:=]\s*[^\n]+", "targetSdkVersion = 34", t)
+                  t = re.sub(r"isMinifyEnabled\s*=\s*[^\n]+", "isMinifyEnabled = false", t)
+                  t = re.sub(r"minifyEnabled\s*[:=]\s*[^\n]+", "minifyEnabled = false", t)
+                  t = re.sub(r"isShrinkResources\s*=\s*[^\n]+", "isShrinkResources = false", t)
+                  open(p, 'w', encoding='utf-8').write(t)
+
+          p = 'android/build.gradle'
+          if os.path.isfile(p):
+              t = open(p, encoding='utf-8', errors='ignore').read()
+              t = re.sub(r"com\.android\.tools\.build:gradle:[0-9.]+", "com.android.tools.build:gradle:7.4.2", t)
+              open(p, 'w', encoding='utf-8').write(t)
+          PY
+
       - run: flutter pub get
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
