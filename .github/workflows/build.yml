@@ -1,30 +1,38 @@
-      - name: Fix google_fonts compatibility
+      - name: Fix pubspec and google_fonts
         run: |
           python3 - << 'PY'
-          import re
+          import os, re
+
           path = 'pubspec.yaml'
+          if not os.path.exists(path):
+              raise SystemExit("pubspec.yaml not found")
+
           text = open(path, encoding='utf-8', errors='ignore').read()
+          text = re.sub(r'\ndependency_overrides:\n(?:[ \t]+[^\n]*\n?)*', '\n', text)
 
-          # 1. تحديث google_fonts إذا كان موجوداً في dependencies
-          text = re.sub(
-              r'(\s+google_fonts:\s*)([^\n]+)',
-              r'\1^6.2.1',
-              text
-          )
+          lines = text.splitlines(keepends=True)
+          out = []
+          in_deps = False
+          has_google_fonts = False
 
-          # 2. إضافة dependency_overrides لضمان عدم رجوع 3.0.1
-          if 'dependency_overrides:' not in text:
-              text += "\ndependency_overrides:\n  google_fonts: ^6.2.1\n"
-          elif 'google_fonts:' not in text.split('dependency_overrides:', 1)[1]:
-              text = re.sub(
-                  r'(dependency_overrides:\s*\n)',
-                  r'\1  google_fonts: ^6.2.1\n',
-                  text,
-                  count=1
-              )
+          for line in lines:
+              if re.match(r'^dependencies:\s*$', line):
+                  in_deps = True
+              elif re.match(r'^[a-zA-Z0-9_-]+:\s*', line) and not line.startswith(' '):
+                  in_deps = False
+
+              if in_deps and re.match(r'^\s{2}google_fonts\s*:', line):
+                  has_google_fonts = True
+                  out.append('  google_fonts: ^6.2.1\n')
+                  continue
+              out.append(line)
+
+          text = ''.join(out)
+          if has_google_fonts:
+              text = text.rstrip() + '\n\ndependency_overrides:\n  google_fonts: ^6.2.1\n'
 
           open(path, 'w', encoding='utf-8').write(text)
+          print("Updated pubspec.yaml; has_google_fonts =", has_google_fonts)
           PY
-          flutter pub upgrade google_fonts
-      - run: flutter pub get
-      - run: flutter build apk --release
+          rm -f pubspec.lock
+          flutter pub get
