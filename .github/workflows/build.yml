@@ -11,10 +11,24 @@ jobs:
         with:
           flutter-version: '3.22.3'
           channel: stable
-      - name: FIX Gradle + SDK
+      - name: FIX Gradle + SDK + package name
         run: |
           python3 << 'PY'
-          import re, os
+          import re, os, glob
+          # 1. لقى السمية الأصلية من imports ديال lib
+          pkgs=set()
+          for f in glob.glob('lib/**/*.dart', recursive=True):
+            t=open(f, errors='ignore').read()
+            pkgs.update(re.findall(r"package:([^/]+)/", t))
+          print("found packages:", pkgs)
+          # 2. رجع pubspec.yaml للسمية الأصلية اللي كيستعملها الكود
+          if pkgs and os.path.isfile('pubspec.yaml'):
+            orig=list(pkgs)[0]
+            t=open('pubspec.yaml').read()
+            t=re.sub(r"^name:\s*.+", f"name: {orig}", t, count=1, flags=re.M)
+            open('pubspec.yaml','w').write(t)
+            print("pubspec name fixed to:", orig)
+          # 3. Gradle fix
           p='android/gradle/wrapper/gradle-wrapper.properties'
           if os.path.isfile(p):
             t=open(p).read()
