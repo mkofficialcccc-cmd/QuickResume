@@ -1,38 +1,21 @@
-      - name: Fix pubspec and google_fonts
-        run: |
-          python3 - << 'PY'
-          import os, re
-
-          path = 'pubspec.yaml'
-          if not os.path.exists(path):
-              raise SystemExit("pubspec.yaml not found")
-
-          text = open(path, encoding='utf-8', errors='ignore').read()
-          text = re.sub(r'\ndependency_overrides:\n(?:[ \t]+[^\n]*\n?)*', '\n', text)
-
-          lines = text.splitlines(keepends=True)
-          out = []
-          in_deps = False
-          has_google_fonts = False
-
-          for line in lines:
-              if re.match(r'^dependencies:\s*$', line):
-                  in_deps = True
-              elif re.match(r'^[a-zA-Z0-9_-]+:\s*', line) and not line.startswith(' '):
-                  in_deps = False
-
-              if in_deps and re.match(r'^\s{2}google_fonts\s*:', line):
-                  has_google_fonts = True
-                  out.append('  google_fonts: ^6.2.1\n')
-                  continue
-              out.append(line)
-
-          text = ''.join(out)
-          if has_google_fonts:
-              text = text.rstrip() + '\n\ndependency_overrides:\n  google_fonts: ^6.2.1\n'
-
-          open(path, 'w', encoding='utf-8').write(text)
-          print("Updated pubspec.yaml; has_google_fonts =", has_google_fonts)
-          PY
-          rm -f pubspec.lock
-          flutter pub get
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.3'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickResume-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
